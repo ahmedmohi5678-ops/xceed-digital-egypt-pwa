@@ -1,4 +1,4 @@
-const CACHE_NAME = 'xceed-de-pwa-v6';
+const CACHE_NAME = 'xceed-de-pwa-v7';
 const APP_SHELL = [
   './',
   './index.html',
@@ -28,25 +28,54 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  // Never cache Supabase API calls or config.js
-  if (url.hostname.includes('supabase.co') || url.pathname.endsWith('/config.js')) {
-    event.respondWith(fetch(event.request));
+  // Always fetch live for version checks, config, and Supabase API
+  if (
+    url.hostname.includes('supabase.co') ||
+    url.pathname.endsWith('/config.js') ||
+    url.pathname.endsWith('/version.json')
+  ) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-store' }).catch(() => caches.match(event.request))
+    );
     return;
   }
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
+  // Network-first for HTML so updates propagate immediately while staying resilient offline
+  if (event.request.mode === 'navigate' || url.pathname.endsWith('.html')) {
+    event.respondWith(
+      fetch(event.request)
         .then((res) => {
-          if (!res || res.status !== 200 || res.type !== 'basic') return res;
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'));
+        .catch(() => caches.match(event.request).then((m) => m || caches.match('./index.html')))
+    );
+    return;
+  }
+  // Cache-first with background refresh (stale-while-revalidate) for static assets
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      const fetchPromise = fetch(event.request)
+        .then((res) => {
+          if (res && res.status === 200 && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => cached);
+      return cached || fetchPromise;
     })
   );
 });

@@ -1,10 +1,20 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'xceed_de_pwa_v3';
+  const APP_VERSION = '2026.12.29.1';
+  const STORAGE_KEY = 'xceed_de_pwa_v4';
   const TOKEN_KEY = 'xceed_de_cloud_token';
   const THEME_KEY = 'xceed_de_theme_pref';
+  const READ_NOTIF_KEY = 'xceed_de_read_notifs';
   const CLOUD = Boolean(window.CloudAPI && window.CloudAPI.enabled);
+
+  // Zero-downtime global safety guards (never leave a blank white screen)
+  window.addEventListener('error', (ev) => {
+    console.warn('Recovered UI error:', ev.message || ev.error);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    console.warn('Recovered async error:', ev.reason);
+  });
 
   const TAB_COLORS = [
     { id: 'blue', label: 'أزرق Xceed', c1: '#0070b8', c2: '#123052' },
@@ -31,9 +41,9 @@
       { id: 'tab_general', title: 'تدريب وسياسات عامة', description: 'التأهيل وسرية البيانات والجودة', color: 'navy', order: 4, groups: ['سرية البيانات والجودة'] }
     ],
     employees: [
-      { id: 'e1', username: 'ahmed.ali', empId: '10452', name: 'أحمد علي حسن', department: 'دعم التموين', active: true },
-      { id: 'e2', username: 'mariam.s', empId: '10998', name: 'مريم سامي', department: 'خدمات التوثيق', active: true },
-      { id: 'e3', username: 'omar.khaled', empId: '11204', name: 'عمر خالد', department: 'خدمات المرور', active: true }
+      { id: 'e1', username: 'ahmed.ali', empId: '10452', name: 'أحمد علي حسن', department: 'عام', active: true },
+      { id: 'e2', username: 'mariam.s', empId: '10998', name: 'مريم سامي', department: 'عام', active: true },
+      { id: 'e3', username: 'omar.khaled', empId: '11204', name: 'عمر خالد', department: 'عام', active: true }
     ],
     admins: [
       { id: 'a_super', name: 'المسؤول الرئيسي', username: 'admin', password: '123', passwordChanged: false, isSuper: true, active: true, permissions: { videos: true, tabs: true, employees: true, admins: true } },
@@ -46,6 +56,9 @@
       { id: 'v4', tabId: 'tab_tawtheeq', groupName: 'توكيل رسمي عام', title: 'تحرير توكيل رسمي عام وحجز الموعد', description: 'إدخال بيانات الموكل والوكيل واختيار الفرع.', durationSec: 245, uploader: 'المسؤول الرئيسي', createdAt: '2026-12-21', required: false, published: true, externalUrl: '' },
       { id: 'v5', tabId: 'tab_traffic', groupName: 'تجديد رخصة مركبة', title: 'تجديد رخصة مركبة إلكترونياً', description: 'شروط التجديد ودفع المخالفات والتوصيل بالبريد.', durationSec: 205, uploader: 'المسؤول الرئيسي', createdAt: '2026-12-18', required: false, published: true, externalUrl: '' }
     ],
+    notifications: [
+      { id: 'n_ver_' + APP_VERSION, title: 'تحديث جديد على المنصة', body: 'تم تفعيل الدخول بـ Perm وID، الترحيب بالاسم الكامل، التوقيت واليوم التلقائي، وإشعارات التحديثات.', date: '2026-12-29' }
+    ],
     progress: { e1: { v1: { percent: 100, completed: true, lastPos: 215 } } },
     session: null
   };
@@ -53,30 +66,103 @@
   const sessionBlobUrls = {};
   let deferredInstallPrompt = null;
   let cloudToken = '';
-  try { cloudToken = CLOUD ? (localStorage.getItem(TOKEN_KEY) || '') : ''; } catch (_) {}
+  let readNotifIds = new Set();
+  try {
+    cloudToken = CLOUD ? (localStorage.getItem(TOKEN_KEY) || '') : '';
+    const rn = JSON.parse(localStorage.getItem(READ_NOTIF_KEY) || '[]');
+    if (Array.isArray(rn)) readNotifIds = new Set(rn);
+  } catch (_) {}
 
+  function saveReadNotifs() {
+    try { localStorage.setItem(READ_NOTIF_KEY, JSON.stringify(Array.from(readNotifIds))); } catch (_) {}
+  }
+
+  // Register Service Worker & detect new deploys
+  let swReg = null;
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        swReg = reg;
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              ui.updateAvailable = { version: 'جديد', note: 'يتوفر إصدار أحدث من التطبيق — اضغط تحديث الآن.' };
+              renderUpdateBannerOnly();
+              notifyBrowser('تحديث جديد على منصة Xceed × مصر الرقمية', 'اضغط داخل التطبيق لتحديث الصفحة بأحدث نسخة.');
+            }
+          });
+        });
+      }).catch(() => {});
+    });
   }
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstallPrompt = e; render(); });
+
+  function notifyBrowser(title, body) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body, icon: 'icons/icon-192.png', dir: 'rtl', lang: 'ar' });
+      }
+    } catch (_) {}
+  }
+
+  async function checkLiveVersion() {
+    try {
+      const res = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) return;
+      const info = await res.json();
+      if (info && info.version && info.version !== APP_VERSION) {
+        const already = ui.updateAvailable && ui.updateAvailable.version === info.version;
+        ui.updateAvailable = { version: info.version, note: info.note || 'تتوفر نسخة جديدة من الموقع.' };
+        if (!already) {
+          pushNotification(`n_upd_${info.version}`, info.title || 'تحديث جديد على الموقع', info.note || 'اضغط تحديث الآن للحصول على أحدث نسخة.');
+          notifyBrowser(info.title || 'تحديث جديد على الموقع', info.note || 'افتح التطبيق للتحديث الآن.');
+        }
+        renderUpdateBannerOnly();
+      }
+    } catch (_) {}
+  }
+
+  // Auto-check for updates on open, focus, and every 2 minutes
+  setTimeout(checkLiveVersion, 2500);
+  setInterval(checkLiveVersion, 120000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkLiveVersion();
+      updateLiveClock();
+      if (swReg) swReg.update().catch(() => {});
+    }
+  });
 
   function loadLocalState() {
     try {
       const p = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       if (p && Array.isArray(p.tabs) && Array.isArray(p.employees) && Array.isArray(p.admins) && Array.isArray(p.videos)) {
         p.tabs.forEach((t) => { if (!Array.isArray(t.groups)) t.groups = []; });
+        if (!Array.isArray(p.notifications)) p.notifications = DEFAULT_STATE.notifications.slice();
         return p;
       }
     } catch (_) {}
     return JSON.parse(JSON.stringify(DEFAULT_STATE));
   }
 
-  const db = CLOUD ? { tabs: [], employees: [], admins: [], videos: [], progress: {}, session: null, cloudUser: null } : loadLocalState();
+  const db = CLOUD ? { tabs: [], employees: [], admins: [], videos: [], notifications: DEFAULT_STATE.notifications.slice(), progress: {}, session: null, cloudUser: null } : loadLocalState();
   const saveLocal = () => { if (!CLOUD) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); } catch (_) {} } };
+
+  function pushNotification(id, title, body) {
+    if (!Array.isArray(db.notifications)) db.notifications = [];
+    if (db.notifications.some((n) => n.id === id)) return;
+    db.notifications.unshift({ id, title, body, date: getEgyptDateShort() });
+    if (db.notifications.length > 20) db.notifications = db.notifications.slice(0, 20);
+    saveLocal();
+  }
 
   const ui = {
     booting: Boolean(CLOUD && cloudToken),
     busy: false,
+    updateAvailable: null,
+    showNotifs: false,
     loginMode: 'employee', loginUser: '', loginSecret: '', loginError: '', loginShake: false,
     view: 'videos', activeTabId: 'all', activeGroupName: 'all', search: '', activeVideoId: null,
     adminSection: 'tabs', uploadTabId: '', pendingFile: null, importPreview: null, empSearch: '',
@@ -86,12 +172,55 @@
     showAddEmpForm: false, showAddAdminForm: false, editingAdminId: null
   };
 
+  // Live Egypt Clock (Africa/Cairo)
+  function getEgyptClockParts() {
+    const now = new Date();
+    let dateStr = '';
+    let timeStr = '';
+    try {
+      dateStr = new Intl.DateTimeFormat('ar-EG', {
+        timeZone: 'Africa/Cairo', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+      }).format(now);
+      timeStr = new Intl.DateTimeFormat('ar-EG', {
+        timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true
+      }).format(now);
+    } catch (_) {
+      dateStr = now.toLocaleDateString('ar-EG');
+      timeStr = now.toLocaleTimeString('ar-EG');
+    }
+    return { dateStr, timeStr };
+  }
+  function getEgyptDateShort() {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date()); }
+    catch (_) { return new Date().toISOString().slice(0, 10); }
+  }
+  function updateLiveClock() {
+    const { dateStr, timeStr } = getEgyptClockParts();
+    const dEl = document.getElementById('live-clock-date');
+    const tEl = document.getElementById('live-clock-time');
+    if (dEl) dEl.textContent = dateStr;
+    if (tEl) tEl.textContent = timeStr;
+  }
+  setInterval(updateLiveClock, 1000);
+
   let toastTimer = null;
   function renderToastOnly() {
     const el = document.getElementById('inline-toast-slot');
     if (!el) return;
     if (!ui.toast) { el.innerHTML = ''; return; }
     el.innerHTML = `<div class="inline-toast"><div class="inline-toast-box ${ui.toast.type} reveal"><span>${esc(ui.toast.msg)}</span><button type="button" data-action="dismiss-toast" style="color:#fff;font-size:16px;">×</button></div></div>`;
+  }
+  function renderUpdateBannerOnly() {
+    const el = document.getElementById('update-banner-slot');
+    if (!el) return;
+    if (!ui.updateAvailable) { el.innerHTML = ''; return; }
+    el.innerHTML = `
+      <div class="update-banner reveal">
+        <div class="update-banner-inner">
+          <div><strong>تحديث جديد متاح على المنصة</strong><div class="small" style="opacity:0.92;">${esc(ui.updateAvailable.note)}</div></div>
+          <button type="button" class="btn" style="background:#fff;color:#10253f;padding:8px 14px;" data-action="apply-update">تحديث الآن</button>
+        </div>
+      </div>`;
   }
   function toast(msg, type = '') {
     ui.toast = { msg, type };
@@ -109,9 +238,7 @@
     db.videos = data.videos || [];
     db.employees = data.employees || [];
     db.admins = data.admins || [];
-    if (data.type === 'employee') {
-      db.progress = { [data.user.id]: data.progress || {} };
-    }
+    if (data.type === 'employee') db.progress = { [data.user.id]: data.progress || {} };
   }
 
   const player = { videoId: null, playing: false, currentTime: 0, duration: 180, timer: null };
@@ -142,6 +269,7 @@
   const can = (actor, perm) => actor && actor.type === 'admin' && (actor.data.isSuper || (actor.data.permissions && actor.data.permissions[perm]));
   const logos = (lg = false) => `<div class="logo-pill ${lg ? 'lg' : ''}"><img src="assets/xceed-logo.png" alt="Xceed" /><span class="logo-divider"></span><img src="assets/digital-egypt-logo.png" alt="مصر الرقمية" /></div>`;
   const focusScroll = (id) => requestAnimationFrame(() => { const el = document.getElementById(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); try { el.focus(); } catch (_) {} } });
+  const renderCreditFooter = () => `<footer class="site-credit"><strong>تصميم احمد محي</strong> · منصة Xceed × مصر الرقمية</footer>`;
 
   function toggleTheme() {
     currentTheme = currentTheme === 'light' ? 'dark' : 'light';
@@ -172,6 +300,7 @@
       excel: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm0 0v6h6M8 13l4 5m0-5-4 5"/>',
       key: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z"/>',
       logout: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6A2.25 2.25 0 0 0 5.25 5.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9"/>',
+      bell: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M14.86 17.08a24.3 24.3 0 0 0 5.45-1.31A8.97 8.97 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.97 8.97 0 0 1-2.31 6.02c1.73.64 3.56 1.09 5.45 1.31m5.72 0a24.25 24.25 0 0 1-5.72 0m5.72 0a3 3 0 1 1-5.72 0"/>',
       sun: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.36-6.36-1.42 1.42M7.05 16.95l-1.41 1.41m12.72 0-1.42-1.41M7.05 7.05 5.64 5.64M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/>',
       moon: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>'
     };
@@ -180,11 +309,42 @@
 
   const themeBtn = () => `<button type="button" data-action="toggle-theme" class="btn btn-soft btn-icon" title="تبديل المظهر">${icon(currentTheme === 'light' ? 'moon' : 'sun', 'icon-sm')}</button>`;
   const swatches = (sel, tgt) => `<div class="row-wrap">${TAB_COLORS.map((c) => `<button type="button" class="swatch ${sel === c.id ? 'selected' : ''}" data-action="pick-color" data-target="${tgt}" data-color="${c.id}" title="${c.label}" style="background:linear-gradient(135deg,${c.c1},${c.c2});"></button>`).join('')}</div>`;
-  const cloudBadge = () => CLOUD
-    ? `<span class="badge badge-teal">سحابي (Supabase)</span>`
-    : `<span class="badge badge-gold">معاينة محلية</span>`;
+  const unreadNotifCount = () => (db.notifications || []).filter((n) => !readNotifIds.has(n.id)).length;
+  const bellBtn = () => {
+    const cnt = unreadNotifCount();
+    return `<button type="button" data-action="toggle-notifs" class="btn btn-soft btn-icon bell-btn" title="التحديثات والإشعارات">${icon('bell', 'icon-sm')}${cnt > 0 ? `<span class="bell-dot">${cnt}</span>` : ''}</button>`;
+  };
 
-  // ===== Pure-JS XLSX + CSV Parser =====
+  function renderClockBar() {
+    const { dateStr, timeStr } = getEgyptClockParts();
+    return `<div class="live-clock-bar" aria-label="التوقيت واليوم"><span class="live-clock-dot"></span><span id="live-clock-date">${esc(dateStr)}</span><span>·</span><span id="live-clock-time" class="live-clock-time">${esc(timeStr)}</span></div>`;
+  }
+
+  function renderNotifPanel() {
+    if (!ui.showNotifs) return '';
+    const list = db.notifications || [];
+    const notifPerm = ('Notification' in window) ? Notification.permission : 'unsupported';
+    return `
+      <div class="notif-panel reveal">
+        <div class="card stack-sm">
+          <div class="row-between">
+            <strong>الإشعارات والتحديثات</strong>
+            <div class="row-wrap">
+              ${notifPerm === 'default' ? `<button type="button" class="btn btn-teal-soft" style="padding:5px 10px;font-size:11px;" data-action="enable-browser-notifs">تفعيل إشعارات المتصفح</button>` : ''}
+              <button type="button" class="btn btn-soft" style="padding:5px 10px;font-size:11px;" data-action="mark-notifs-read">تحديد كمقروء</button>
+              <button type="button" class="btn btn-soft btn-icon" style="width:30px;height:30px;" data-action="toggle-notifs">${icon('close', 'icon-sm')}</button>
+            </div>
+          </div>
+          ${list.length ? list.map((n) => `
+            <div class="notif-item ${readNotifIds.has(n.id) ? '' : 'unread'}">
+              <div class="row-between"><strong style="font-size:13px;">${esc(n.title)}</strong><span class="small muted">${esc(n.date || '')}</span></div>
+              <div class="small muted">${esc(n.body)}</div>
+            </div>`).join('') : '<div class="small muted">لا توجد إشعارات جديدة حالياً.</div>'}
+        </div>
+      </div>`;
+  }
+
+  // ===== Pure-JS XLSX + CSV Parser (Supports 3 columns: ID, Perm, اسم الموظف) =====
   async function inflateRaw(bytes) {
     const ds = new DecompressionStream('deflate-raw');
     const w = ds.writable.getWriter(); w.write(bytes); w.close();
@@ -225,29 +385,38 @@
   }
   function parseCsv(text) {
     const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() !== ''); if (!lines.length) return [];
-    const sep = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : (lines[0].match(/\t/g) || []).length > 0 ? '\t' : ',';
+    const sep = (lines[0].match(/\t/g) || []).length > 0 ? '\t' : (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : ',';
     return lines.map((line) => { const out = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const ch = line[i]; if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; } else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return out; });
   }
   function mapEmployees(rows) {
     if (!rows.length) return { parsed: [], skipped: 0 };
-    const uA = ['user', 'username', 'login', 'email', 'اليوزر', 'يوزر', 'اسم المستخدم'];
-    const iA = ['id', 'code', 'emp_id', 'employee_id', 'password', 'الاي دي', 'اي دي', 'الكود', 'كود', 'الرقم التعريفي'];
-    const nA = ['name', 'full name', 'الاسم']; const dA = ['department', 'dept', 'team', 'القسم', 'الفريق'];
+    const permA = ['perm', 'permid', 'perm_id', 'permission', 'بيرم', 'البرم', 'الـ perm', 'user', 'username', 'login', 'اليوزر', 'اسم المستخدم'];
+    const idA = ['id', 'emp_id', 'emp id', 'employee_id', 'employee id', 'code', 'الاي دي', 'اي دي', 'الكود', 'كود', 'الرقم التعريفي', 'رقم الموظف'];
+    const nameA = ['اسم الموظف', 'الاسم الكامل', 'full name', 'full_name', 'employee name', 'name', 'الاسم'];
+    const deptA = ['department', 'dept', 'team', 'القسم', 'الفريق'];
     const h = rows[0].map((c) => String(c || '').trim().toLowerCase());
-    let u = h.findIndex((c) => uA.some((a) => c.includes(a))), id = h.findIndex((c) => iA.some((a) => c.includes(a))), n = h.findIndex((c) => nA.some((a) => c.includes(a))), d = h.findIndex((c) => dA.some((a) => c.includes(a)));
-    const hasHdr = u !== -1 && id !== -1 && u !== id, data = hasHdr ? rows.slice(1) : rows;
-    if (!hasHdr) { u = 0; id = 1; n = 2; d = 3; }
+    let idIdx = h.findIndex((c) => idA.some((a) => c === a || (a.length > 2 && c.includes(a))));
+    let permIdx = h.findIndex((c, i) => i !== idIdx && permA.some((a) => c === a || c.includes(a)));
+    let nameIdx = h.findIndex((c, i) => i !== idIdx && i !== permIdx && nameA.some((a) => c === a || c.includes(a)));
+    let deptIdx = h.findIndex((c, i) => i !== idIdx && i !== permIdx && i !== nameIdx && deptA.some((a) => c === a || c.includes(a)));
+    const hasHdr = idIdx !== -1 && permIdx !== -1 && idIdx !== permIdx;
+    const data = hasHdr ? rows.slice(1) : rows;
+    // Exact 3-column order when no headers: Col 0 = ID, Col 1 = Perm, Col 2 = اسم الموظف
+    if (!hasHdr) { idIdx = 0; permIdx = 1; nameIdx = 2; deptIdx = 3; }
     const seen = new Set(), parsed = []; let skipped = 0;
     for (const r of data) {
-      const username = String(r[u] || '').trim(), empId = String(r[id] || '').trim().replace(/\.0+$/, '');
+      const empId = String(r[idIdx] || '').trim().replace(/\.0+$/, '');
+      const username = String(r[permIdx] || '').trim();
+      const name = String((nameIdx >= 0 ? r[nameIdx] : '') || username).trim();
+      const department = String((deptIdx >= 0 ? r[deptIdx] : '') || 'عام').trim();
       if (!username || !empId || seen.has(username.toLowerCase())) { skipped++; continue; }
       seen.add(username.toLowerCase());
-      parsed.push({ username, empId, name: String((n >= 0 ? r[n] : '') || username).trim(), department: String((d >= 0 ? r[d] : '') || 'عام').trim() });
+      parsed.push({ empId, username, name, department });
     }
     return { parsed, skipped };
   }
   const downloadTemplate = () => {
-    const csv = '\uFEFFاليوزر,الاي دي,الاسم,القسم\nahmed.ali,10452,أحمد علي حسن,دعم التموين\nmona.hassan,10831,منى حسن,خدمات التوثيق\n';
+    const csv = '\uFEFFID,Perm,اسم الموظف\n10452,ahmed.ali,أحمد علي حسن\n10998,mariam.s,مريم سامي\n11204,omar.khaled,عمر خالد\n';
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a'); a.href = url; a.download = 'employees_template_xceed_de.csv'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -269,7 +438,7 @@
     const superAdm = !CLOUD ? db.admins.find((a) => a.isSuper) : null;
     return `
       <div class="login-page">
-        <div class="login-theme-btn row-wrap">${cloudBadge()}${themeBtn()}</div>
+        <div class="login-theme-btn row-wrap">${themeBtn()}</div>
         <div class="login-box">
           <div class="login-header">${logos(true)}<h1>مكتبة فيديوهات مصر الرقمية</h1><p>منصة التدريب والشروحات الداخلية لفريق العمل</p></div>
           <div class="card stack ${ui.loginShake ? 'shake' : ''}">
@@ -278,17 +447,24 @@
               <button type="button" data-action="login-mode" data-mode="admin" class="${!isEmp ? 'active' : ''}">دخول مسؤول</button>
             </div>
             <form id="login-form" class="stack-sm">
-              <div class="field"><label>${isEmp ? 'اليوزر (Username)' : 'اسم مستخدم المسؤول'}</label><input id="login-user" class="input" dir="ltr" style="text-align:right" required value="${esc(ui.loginUser)}" placeholder="${isEmp ? 'ahmed.ali' : 'admin'}" /></div>
-              <div class="field"><label>${isEmp ? 'الرقم التعريفي (ID)' : 'كلمة المرور'}</label><input id="login-secret" class="input" type="${isEmp ? 'text' : 'password'}" dir="ltr" style="text-align:right" required value="${esc(ui.loginSecret)}" placeholder="${isEmp ? '10452' : '••••••'}" /></div>
+              <div class="field">
+                <label>${isEmp ? 'Perm (الـ Perm الخاص بك)' : 'اسم مستخدم المسؤول'}</label>
+                <input id="login-user" class="input" dir="ltr" style="text-align:right" required value="${esc(ui.loginUser)}" placeholder="${isEmp ? 'مثال: ahmed.ali' : 'admin'}" />
+              </div>
+              <div class="field">
+                <label>${isEmp ? 'ID (الرقم التعريفي)' : 'كلمة المرور'}</label>
+                <input id="login-secret" class="input" type="${isEmp ? 'text' : 'password'}" dir="ltr" style="text-align:right" required value="${esc(ui.loginSecret)}" placeholder="${isEmp ? 'مثال: 10452' : '••••••'}" />
+              </div>
               ${ui.loginError ? `<div class="error-box" role="alert">${esc(ui.loginError)}</div>` : ''}
               <button type="submit" class="btn btn-grad btn-full" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'جاري التحقق...' : 'دخول إلى المنصة'}</button>
             </form>
             ${!CLOUD ? `
               <div class="small muted" style="border-top:1px solid var(--border);padding-top:10px;">
-                ${isEmp ? 'تجربة موظف: <button type="button" class="mono" style="color:var(--primary);font-weight:700;" dir="ltr" data-action="fill-demo" data-mode="employee">ahmed.ali / 10452</button>' : (superAdm && !superAdm.passwordChanged ? 'المسؤول الرئيسي: <button type="button" class="mono" style="color:var(--primary);font-weight:700;" dir="ltr" data-action="fill-demo" data-mode="super">admin / 123</button>' : 'أدخل كلمة المرور الجديدة')}
-              </div>` : `<div class="small muted" style="border-top:1px solid var(--border);padding-top:10px;">تسجيل دخول مباشر ومؤمّن عبر قاعدة بيانات Supabase.</div>`}
+                ${isEmp ? 'تجربة موظف (Perm / ID): <button type="button" class="mono" style="color:var(--primary);font-weight:700;" dir="ltr" data-action="fill-demo" data-mode="employee">ahmed.ali / 10452</button>' : (superAdm && !superAdm.passwordChanged ? 'المسؤول الرئيسي: <button type="button" class="mono" style="color:var(--primary);font-weight:700;" dir="ltr" data-action="fill-demo" data-mode="super">admin / 123</button>' : 'أدخل كلمة المرور الجديدة')}
+              </div>` : `<div class="small muted" style="border-top:1px solid var(--border);padding-top:10px;">تسجيل دخول مؤمّن بالـ Perm والـ ID.</div>`}
           </div>
           ${deferredInstallPrompt ? `<button type="button" class="btn btn-soft btn-full" data-action="install-pwa">تثبيت التطبيق على الموبايل</button>` : ''}
+          <div class="login-credit"><strong>تصميم احمد محي</strong></div>
         </div>
       </div>`;
   }
@@ -320,7 +496,13 @@
     return `
       <div class="stack">
         <div class="hero-banner">
-          <div><p>${isAdmin ? 'لوحة المسؤول' : esc(actor.data.department)}</p><h2>أهلاً يا ${esc(actor.data.name.split(' ')[0])}</h2><p>${tabs.length} وزارة/قسم رئيسي · ${vis.length} فيديو</p></div>
+          <div class="stack-sm" style="gap:8px;">
+            <div>
+              <h2>أهلاً ${esc(actor.data.name)}</h2>
+              <p>${isAdmin ? 'لوحة المسؤول — تحكم كامل في الوزارات والفيديوهات والموظفين' : `${tabs.length} وزارة/قسم رئيسي · ${vis.length} فيديو متاح للتدريب`}</p>
+            </div>
+            ${renderClockBar()}
+          </div>
           ${isAdmin ? `<button type="button" class="btn" style="background:#fff;color:#10253f;" data-action="go-upload">${icon('upload', 'icon-sm')}<span>رفع فيديو جديد</span></button>` : ''}
         </div>
         <div class="tab-strip">
@@ -351,9 +533,15 @@
 
     return `
       <div class="stack">
-        <div class="row-between">
-          <div><div class="row-wrap"><h2 style="margin:0;font-size:20px;font-weight:800;">لوحة التحكم والإدارة</h2>${cloudBadge()}</div><div class="small muted">${actor.data.isSuper ? 'المسؤول الرئيسي — كامل الصلاحيات' : esc(actor.data.name)}</div></div>
-          <button type="button" class="btn btn-blue-soft" data-action="view" data-view="profile">${icon('key', 'icon-sm')}<span>تغيير كلمة مروري</span></button>
+        <div class="hero-banner">
+          <div class="stack-sm" style="gap:8px;">
+            <div>
+              <h2>أهلاً ${esc(actor.data.name)}</h2>
+              <p>لوحة التحكم والإدارة · ${actor.data.isSuper ? 'المسؤول الرئيسي' : 'صلاحية مسؤول'}</p>
+            </div>
+            ${renderClockBar()}
+          </div>
+          <button type="button" class="btn" style="background:#fff;color:#10253f;" data-action="view" data-view="profile">${icon('key', 'icon-sm')}<span>تغيير كلمة مروري</span></button>
         </div>
 
         <div class="stats-grid">
@@ -421,8 +609,8 @@
           </div>
         ` : ui.adminSection === 'upload' ? `
           <form id="upload-form" class="card stack">
-            ${!CLOUD ? `<div class="dropzone" style="position:relative;border-color:var(--primary);">${icon('upload')}<strong>${ui.pendingFile ? esc(ui.pendingFile.name) : 'اضغط لاختيار ملف فيديو محلي (MP4 / WebM)'}</strong><span class="btn btn-blue" style="padding:7px 14px;font-size:12px;">اختيار ملف فيديو</span><input id="vid-file" type="file" accept="video/*,.mp4,.mov,.webm" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:10;" /></div>` : ''}
-            <div class="field"><label>رابط الفيديو (YouTube Unlisted / Google Drive / MP4) ${CLOUD ? '*' : ''}</label><input id="vid-url" class="input" type="url" ${CLOUD ? 'required' : ''} dir="ltr" style="text-align:right" placeholder="https://youtu.be/... أو https://drive.google.com/file/d/..." /></div>
+            ${!CLOUD ? `<div class="dropzone" style="position:relative;border-color:var(--primary);">${icon('upload')}<strong>${ui.pendingFile ? esc(ui.pendingFile.name) : 'اضغط لاختيار ملف فيديو (MP4 / WebM / MOV)'}</strong><span class="btn btn-blue" style="padding:7px 14px;font-size:12px;">اختيار ملف فيديو</span><input id="vid-file" type="file" accept="video/*,.mp4,.mov,.webm" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:10;" /></div>` : ''}
+            <div class="field"><label>أو الصق رابط فيديو (YouTube Unlisted / Google Drive / MP4) ${CLOUD ? '*' : ''}</label><input id="vid-url" class="input" type="url" ${CLOUD ? 'required' : ''} dir="ltr" style="text-align:right" placeholder="https://youtu.be/... أو https://drive.google.com/file/d/..." /></div>
             <div class="field"><label>عنوان الفيديو *</label><input id="vid-title" class="input" required placeholder="مثال: خطوات بدل فاقد بطاقة تموين" /></div>
             <div class="grid-2">
               <div class="field"><label>الوزارة / القسم الرئيسي</label><select id="vid-tab" class="select">${tabs.map((t) => `<option value="${esc(t.id)}" ${t.id === ui.uploadTabId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select></div>
@@ -438,12 +626,20 @@
           </div>
         ` : ui.adminSection === 'excel' ? `
           <div class="card stack">
-            <div class="row-between"><strong>رفع ملف Excel (.xlsx أو .csv)</strong><button type="button" class="btn btn-teal-soft" data-action="download-tpl">${icon('download', 'icon-sm')}<span>تحميل نموذج</span></button></div>
-            <div class="dropzone" style="position:relative;border-color:var(--teal);">${icon('excel')}<strong>اضغط هنا لاختيار ملف الإكسيل</strong><span class="btn btn-teal-soft" style="padding:7px 14px;font-size:12px;">اختيار ملف Excel</span><input id="excel-in" type="file" accept=".xlsx,.csv,.tsv,.txt" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:10;" /></div>
-            <div class="field"><label>أو انسخ الصفوف من Excel والصقها هنا مباشرة</label><textarea id="excel-paste" class="textarea mono" rows="3" placeholder="ahmed.ali	10452	أحمد علي	التموين"></textarea><button type="button" class="btn btn-blue-soft" style="margin-top:8px;" data-action="parse-pasted">قراءة ومعاينة البيانات الملصقة</button></div>
-            ${ui.importPreview ? `<div class="card-elevated stack-sm reveal"><strong>تم قراءة ${ui.importPreview.rows.length} موظف</strong><div class="row-wrap"><button type="button" class="btn btn-blue" data-action="confirm-import" data-mode="merge">إضافة وتحديث</button><button type="button" class="btn btn-soft" data-action="confirm-import" data-mode="replace">استبدال القائمة</button><button type="button" class="btn btn-soft" data-action="cancel-import">إلغاء</button></div></div>` : ''}
+            <div class="row-between">
+              <div><strong>رفع ملف Excel للموظفين (3 أعمدة: ID · Perm · اسم الموظف)</strong><div class="small muted">الموظف بيدخل بالـ Perm والـ ID ويظهر اسمه جوه بالترحيب.</div></div>
+              <button type="button" class="btn btn-teal-soft" data-action="download-tpl">${icon('download', 'icon-sm')}<span>تحميل نموذج (ID, Perm, الاسم)</span></button>
+            </div>
+            <div class="dropzone" style="position:relative;border-color:var(--teal);">${icon('excel')}<strong>اضغط هنا لاختيار ملف الإكسيل (.xlsx أو .csv)</strong><span class="btn btn-teal-soft" style="padding:7px 14px;font-size:12px;">اختيار ملف Excel</span><input id="excel-in" type="file" accept=".xlsx,.csv,.tsv,.txt" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:10;" /></div>
+            <div class="field"><label>أو انسخ الصفوف من Excel والصقها هنا (ID · Perm · اسم الموظف)</label><textarea id="excel-paste" class="textarea mono" rows="3" placeholder="10452	ahmed.ali	أحمد علي حسن"></textarea><button type="button" class="btn btn-blue-soft" style="margin-top:8px;" data-action="parse-pasted">قراءة ومعاينة البيانات الملصقة</button></div>
+            ${ui.importPreview ? `
+              <div class="card-elevated stack-sm reveal">
+                <strong>تم قراءة ${ui.importPreview.rows.length} موظف من ${esc(ui.importPreview.filename)}</strong>
+                <div class="table-wrap"><table><thead><tr><th>ID</th><th>Perm</th><th>اسم الموظف</th></tr></thead><tbody>${ui.importPreview.rows.slice(0, 5).map((r) => `<tr><td class="mono" dir="ltr">${esc(r.empId)}</td><td class="mono" dir="ltr">${esc(r.username)}</td><td>${esc(r.name)}</td></tr>`).join('')}</tbody></table></div>
+                <div class="row-wrap"><button type="button" class="btn btn-blue" data-action="confirm-import" data-mode="merge">إضافة وتحديث</button><button type="button" class="btn btn-soft" data-action="confirm-import" data-mode="replace">استبدال القائمة بالكامل</button><button type="button" class="btn btn-soft" data-action="cancel-import">إلغاء</button></div>
+              </div>` : ''}
           </div>
-          <div class="table-wrap"><table><thead><tr><th>الاسم</th><th>اليوزر</th><th>الـ ID</th><th>إجراء</th></tr></thead><tbody>${db.employees.map((e) => `<tr><td><strong>${esc(e.name)}</strong><div class="small muted">${esc(e.department)}</div></td><td class="mono" dir="ltr">${esc(e.username)}</td><td class="mono" style="color:var(--primary);font-weight:700;" dir="ltr">${esc(e.empId)}</td><td><div class="row-wrap"><button type="button" class="btn btn-soft" style="padding:4px 8px;font-size:11px;" data-action="toggle-emp" data-id="${esc(e.id)}">${e.active === false ? 'تفعيل' : 'إيقاف'}</button><button type="button" class="btn btn-danger-soft btn-icon" style="width:30px;height:30px;" data-action="del-emp" data-id="${esc(e.id)}">${icon('trash', 'icon-sm')}</button></div></td></tr>`).join('')}</tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>اسم الموظف</th><th>Perm</th><th>ID</th><th>إجراء</th></tr></thead><tbody>${db.employees.map((e) => `<tr><td><strong>${esc(e.name)}</strong></td><td class="mono" dir="ltr">${esc(e.username)}</td><td class="mono" style="color:var(--primary);font-weight:700;" dir="ltr">${esc(e.empId)}</td><td><div class="row-wrap"><button type="button" class="btn btn-soft" style="padding:4px 8px;font-size:11px;" data-action="toggle-emp" data-id="${esc(e.id)}">${e.active === false ? 'تفعيل' : 'إيقاف'}</button><button type="button" class="btn btn-danger-soft btn-icon" style="width:30px;height:30px;" data-action="del-emp" data-id="${esc(e.id)}">${icon('trash', 'icon-sm')}</button></div></td></tr>`).join('')}</tbody></table></div>
         ` : `
           <div class="stack-sm">
             <div class="card row-between"><span class="small muted">أضف أكثر من مسؤول أو عدّل كلمة المرور والصلاحيات</span><button type="button" class="btn ${ui.showAddAdminForm ? 'btn-soft' : 'btn-grad'}" data-action="toggle-add-admin">${icon(ui.showAddAdminForm ? 'close' : 'plus', 'icon-sm')}<span>${ui.showAddAdminForm ? 'إلغاء' : 'إضافة مسؤول'}</span></button></div>
@@ -480,7 +676,7 @@
     const isAdmin = actor.type === 'admin';
     return `
       <div class="stack" style="max-width:480px;margin:0 auto;">
-        <div class="card"><strong>${esc(actor.data.name)}</strong><div class="small muted mono" dir="ltr">${isAdmin ? actor.data.username : `${actor.data.username} · ID: ${actor.data.empId}`}</div></div>
+        <div class="card"><strong>${esc(actor.data.name)}</strong><div class="small muted mono" dir="ltr">${isAdmin ? actor.data.username : `Perm: ${actor.data.username} · ID: ${actor.data.empId}`}</div></div>
         ${isAdmin ? `<form id="pw-form" class="card stack-sm"><strong>تغيير كلمة المرور لحسابك</strong><input id="pw-cur" class="input" type="password" dir="ltr" style="text-align:right" required placeholder="كلمة المرور الحالية" /><input id="pw-new" class="input" type="password" dir="ltr" style="text-align:right" minlength="4" required placeholder="كلمة المرور الجديدة" /><input id="pw-cf" class="input" type="password" dir="ltr" style="text-align:right" minlength="4" required placeholder="تأكيد كلمة المرور الجديدة" /><button type="submit" class="btn btn-grad">حفظ كلمة المرور</button></form>` : ''}
         <button type="button" class="btn btn-danger-soft btn-full" data-action="logout">تسجيل الخروج</button>
       </div>`;
@@ -499,8 +695,10 @@
     return `
       <div class="app-shell">
         <header class="topbar"><div class="topbar-inner"><button type="button" class="btn" data-action="close-video">${icon('back')}<span>رجوع</span></button>${isEmp ? `<button type="button" class="btn ${prog.completed ? 'btn-teal-soft' : 'btn-blue'}" style="padding:7px 12px;font-size:12px;" data-action="mark-done" data-id="${esc(v.id)}">${prog.completed ? 'تمت المشاهدة' : 'تحديد كمُشاهد'}</button>` : themeBtn()}</div></header>
+        <div id="update-banner-slot"></div>
         <div id="inline-toast-slot"></div>
         <main class="main-container"><div class="stack">${media}${ext ? `<a href="${esc(v.externalUrl)}" target="_blank" rel="noopener noreferrer" class="small" style="color:var(--primary);font-weight:700;">فتح رابط الفيديو في نافذة جديدة ↗</a>` : ''}<div class="card"><strong>${esc(v.title)}</strong><p class="small muted">${esc(v.description || '')}</p></div></div></main>
+        ${renderCreditFooter()}
       </div>`;
   }
 
@@ -511,11 +709,14 @@
     return `
       <div class="app-shell">
         <header class="topbar">
-          <div class="topbar-inner">${logos(false)}<div class="row-wrap">${themeBtn()}<button type="button" class="btn btn-danger-soft" style="padding:8px 12px;" data-action="logout">${icon('logout', 'icon-sm')}<span>خروج</span></button></div></div>
+          <div class="topbar-inner">${logos(false)}<div class="row-wrap">${bellBtn()}${themeBtn()}<button type="button" class="btn btn-danger-soft" style="padding:8px 12px;" data-action="logout">${icon('logout', 'icon-sm')}<span>خروج</span></button></div></div>
           <div class="nav-wrap"><nav class="seg-nav" style="grid-template-columns:repeat(${nav.length},1fr);">${nav.map((n) => `<button type="button" class="${ui.view === n.id ? 'active' : ''}" data-action="view" data-view="${n.id}">${icon(n.icon, 'icon-sm')}<span>${n.label}</span></button>`).join('')}</nav></div>
         </header>
+        <div id="update-banner-slot"></div>
+        ${renderNotifPanel()}
         <div id="inline-toast-slot"></div>
         <main class="main-container">${body}</main>
+        ${renderCreditFooter()}
       </div>`;
   }
 
@@ -527,6 +728,8 @@
     else if (ui.activeVideoId) root.innerHTML = renderPlayer(actor);
     else root.innerHTML = renderShell(actor);
     renderToastOnly();
+    renderUpdateBannerOnly();
+    updateLiveClock();
     ui.loginShake = false;
   }
 
@@ -546,9 +749,27 @@
     const act = b.dataset.action;
     if (act === 'toggle-theme') toggleTheme();
     else if (act === 'dismiss-toast') { ui.toast = null; renderToastOnly(); }
-    else if (act === 'login-mode') { ui.loginMode = b.dataset.mode; ui.loginError = ''; ui.loginUser = ''; ui.loginSecret = ''; render(); }
+    else if (act === 'toggle-notifs') { ui.showNotifs = !ui.showNotifs; render(); }
+    else if (act === 'mark-notifs-read') { (db.notifications || []).forEach((n) => readNotifIds.add(n.id)); saveReadNotifs(); render(); }
+    else if (act === 'enable-browser-notifs') {
+      if ('Notification' in window) {
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') { toast('تم تفعيل إشعارات التحديثات'); notifyBrowser('منصة Xceed × مصر الرقمية', 'ستصلك إشعارات التحديثات والفيديوهات الجديدة.'); }
+        else toast('لم يتم السماح بالإشعارات من المتصفح', 'info');
+        render();
+      }
+    } else if (act === 'apply-update') {
+      try {
+        if (swReg && swReg.waiting) swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+      } catch (_) {}
+      window.location.reload();
+    } else if (act === 'login-mode') { ui.loginMode = b.dataset.mode; ui.loginError = ''; ui.loginUser = ''; ui.loginSecret = ''; render(); }
     else if (act === 'fill-demo') { if (b.dataset.mode === 'employee') { ui.loginMode = 'employee'; ui.loginUser = 'ahmed.ali'; ui.loginSecret = '10452'; } else { ui.loginMode = 'admin'; ui.loginUser = 'admin'; ui.loginSecret = '123'; } ui.loginError = ''; render(); }
-    else if (act === 'view') { stopPlayer(); ui.activeVideoId = null; ui.view = b.dataset.view; render(); window.scrollTo(0, 0); }
+    else if (act === 'view') { stopPlayer(); ui.activeVideoId = null; ui.view = b.dataset.view; ui.showNotifs = false; render(); window.scrollTo(0, 0); }
     else if (act === 'go-upload') { ui.view = 'admin'; ui.adminSection = 'upload'; render(); }
     else if (act === 'tab') { ui.activeTabId = b.dataset.tab; ui.activeGroupName = 'all'; render(); }
     else if (act === 'group') { ui.activeGroupName = b.dataset.group; render(); }
@@ -596,7 +817,7 @@
       const txt = (document.getElementById('excel-paste') || {}).value || '';
       if (!txt.trim()) return toast('الصق صفوف الموظفين أولاً', 'error');
       const { parsed } = mapEmployees(parseCsv(txt.trim()));
-      if (!parsed.length) return toast('تأكد من كتابة اليوزر والـ ID في كل سطر', 'error');
+      if (!parsed.length) return toast('تأكد من كتابة ID وPerm واسم الموظف في كل سطر', 'error');
       ui.importPreview = { filename: 'بيانات ملصقة', rows: parsed }; toast(`تم قراءة ${parsed.length} موظف`); render();
     } else if (act === 'cancel-import') { ui.importPreview = null; render(); }
     else if (act === 'confirm-import' && ui.importPreview) {
@@ -618,7 +839,7 @@
     else if (act === 'logout') {
       stopPlayer();
       if (CLOUD && cloudToken) { try { await window.CloudAPI.logout(cloudToken); } catch (_) {} cloudToken = ''; try { localStorage.removeItem(TOKEN_KEY); } catch (_) {} db.cloudUser = null; }
-      db.session = null; ui.activeVideoId = null; ui.view = 'videos'; saveLocal(); render();
+      db.session = null; ui.activeVideoId = null; ui.view = 'videos'; ui.showNotifs = false; saveLocal(); render();
     } else if (act === 'install-pwa' && deferredInstallPrompt) { deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice; deferredInstallPrompt = null; render(); }
   });
 
@@ -626,7 +847,7 @@
     if (e.target.id === 'vid-tab') { ui.uploadTabId = e.target.value; render(); }
     else if (e.target.id === 'excel-in' && e.target.files && e.target.files[0]) {
       const f = e.target.files[0];
-      try { const rows = /\.xlsx$/i.test(f.name) ? await parseXlsx(await f.arrayBuffer()) : parseCsv(await f.text()); const { parsed } = mapEmployees(rows); if (!parsed.length) return toast('لا توجد صفوف صالحة', 'error'); ui.importPreview = { filename: f.name, rows: parsed }; render(); }
+      try { const rows = /\.xlsx$/i.test(f.name) ? await parseXlsx(await f.arrayBuffer()) : parseCsv(await f.text()); const { parsed } = mapEmployees(rows); if (!parsed.length) return toast('تأكد من وجود أعمدة ID وPerm واسم الموظف', 'error'); ui.importPreview = { filename: f.name, rows: parsed }; render(); }
       catch (err) { toast(err.message || 'خطأ في الملف', 'error'); }
     } else if (e.target.id === 'vid-file' && e.target.files && e.target.files[0]) { ui.pendingFile = e.target.files[0]; render(); }
   });
@@ -658,7 +879,8 @@
       }
       if (ui.loginMode === 'employee') {
         const emp = db.employees.find((x) => x.username.toLowerCase() === u.toLowerCase() && x.empId === s);
-        if (!emp) { ui.loginError = 'عفواً، اليوزر أو الـ ID غير صحيح.'; ui.loginShake = true; render(); return; }
+        if (!emp) { ui.loginError = 'عفواً، الـ Perm أو الـ ID غير صحيح — تأكد من البيانات أو تواصل مع المسؤول.'; ui.loginShake = true; render(); return; }
+        if (emp.active === false) { ui.loginError = 'حسابك موقوف حالياً — يرجى التواصل مع المسؤول لتفعيله.'; ui.loginShake = true; render(); return; }
         ui.loginError = ''; db.session = { type: 'employee', id: emp.id }; ui.view = 'videos'; saveLocal(); render();
       } else {
         const adm = db.admins.find((x) => x.username.toLowerCase() === u.toLowerCase() && x.password === s);
@@ -730,13 +952,14 @@
       } else {
         const actor = getActor(); ensureGroupLocal(payload.tabId, payload.groupName);
         const id = 'v_' + Date.now(); if (ui.pendingFile) sessionBlobUrls[id] = URL.createObjectURL(ui.pendingFile);
-        db.videos.unshift({ id, ...payload, description: payload.description || 'فيديو تدريبي جديد', durationSec: 180, uploader: actor ? actor.data.name : 'المسؤول', createdAt: new Date().toISOString().slice(0, 10) });
-        ui.pendingFile = null; ui.adminSection = 'videos'; saveLocal(); toast('تم نشر الفيديو'); render();
+        db.videos.unshift({ id, ...payload, description: payload.description || 'فيديو تدريبي جديد', durationSec: 180, uploader: actor ? actor.data.name : 'المسؤول', createdAt: getEgyptDateShort() });
+        pushNotification('n_vid_' + id, 'فيديو تدريبي جديد', `${payload.title} (${getTab(payload.tabId).title})`);
+        notifyBrowser('فيديو جديد على المنصة', payload.title);
+        ui.pendingFile = null; ui.adminSection = 'videos'; saveLocal(); toast('تم نشر الفيديو وإرسال إشعار'); render();
       }
     }
   });
 
-  // Boot cloud session if present
   if (CLOUD && cloudToken) {
     render();
     syncFromCloud()

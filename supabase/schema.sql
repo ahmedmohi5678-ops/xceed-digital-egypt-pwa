@@ -162,7 +162,7 @@ begin
     and trim(emp_id) = trim(p_emp_id);
 
   if not found then
-    raise exception 'عفواً، اليوزر أو الـ ID غير صحيح — تأكد من البيانات أو تواصل مع المسؤول.';
+    raise exception 'عفواً، الـ Perm أو الـ ID غير صحيح — تأكد من البيانات أو تواصل مع المسؤول.';
   end if;
   if not v_emp.active then
     raise exception 'حسابك موقوف حالياً — يرجى التواصل مع المسؤول لتفعيله.';

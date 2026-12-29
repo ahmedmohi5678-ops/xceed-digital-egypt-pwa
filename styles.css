@@ -279,3 +279,121 @@ tr:last-child td { border-bottom: none; }
 .muted { color: var(--text-muted); }
 .small { font-size: 12px; }
 .mono { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+
+/* Live Egypt Clock */
+.live-clock-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 7px 13px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.live-clock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.28);
+  flex-shrink: 0;
+}
+.live-clock-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-size: 13px;
+}
+
+/* Update Available Banner */
+.update-banner {
+  max-width: 1080px;
+  margin: 10px auto 0;
+  padding: 0 14px;
+}
+.update-banner-inner {
+  background: linear-gradient(135deg, #0d7a72 0%, #0070b8 100%);
+  color: #ffffff;
+  border-radius: 16px;
+  padding: 12px 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: var(--shadow-lg);
+}
+
+/* Notification Bell & Panel */
+.bell-btn {
+  position: relative;
+}
+.bell-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--surface);
+}
+.notif-panel {
+  max-width: 1080px;
+  margin: 10px auto 0;
+  padding: 0 14px;
+}
+.notif-item {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.notif-item.unread {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* Permanent Credit Footer: تصميم احمد محي */
+.site-credit {
+  margin-top: auto;
+  padding: 16px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  text-align: center;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+.site-credit strong {
+  color: var(--primary);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.login-credit {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.login-credit strong {
+  color: var(--primary);
+  font-weight: 800;
+}
