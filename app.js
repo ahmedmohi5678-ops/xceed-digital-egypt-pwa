@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2026.12.29.1';
+  const APP_VERSION = '2027.01.01.1';
   const STORAGE_KEY = 'xceed_de_pwa_v4';
   const TOKEN_KEY = 'xceed_de_cloud_token';
   const THEME_KEY = 'xceed_de_theme_pref';
@@ -64,6 +64,55 @@
   };
 
   const sessionBlobUrls = {};
+
+  // Persistent IndexedDB store for local video files (prevents disappearing after refresh)
+  const VIDEO_IDB_NAME = 'xceed_de_videos_idb';
+  const VIDEO_STORE = 'blobs';
+  function idbOpen() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+      const req = indexedDB.open(VIDEO_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(VIDEO_STORE)) req.result.createObjectStore(VIDEO_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function idbPutVideo(id, blob) {
+    try {
+      const idb = await idbOpen();
+      return await new Promise((resolve, reject) => {
+        const tx = idb.transaction(VIDEO_STORE, 'readwrite');
+        tx.objectStore(VIDEO_STORE).put(blob, id);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (_) { return false; }
+  }
+  async function idbGetVideo(id) {
+    try {
+      const idb = await idbOpen();
+      return await new Promise((resolve, reject) => {
+        const tx = idb.transaction(VIDEO_STORE, 'readonly');
+        const req = tx.objectStore(VIDEO_STORE).get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) { return null; }
+  }
+  async function idbDeleteVideo(id) {
+    try {
+      const idb = await idbOpen();
+      return await new Promise((resolve) => {
+        const tx = idb.transaction(VIDEO_STORE, 'readwrite');
+        tx.objectStore(VIDEO_STORE).delete(id);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    } catch (_) { return false; }
+  }
+
   let deferredInstallPrompt = null;
   let cloudToken = '';
   let readNotifIds = new Set();
@@ -163,7 +212,7 @@
     busy: false,
     updateAvailable: null,
     showNotifs: false,
-    loginMode: 'employee', loginUser: '', loginSecret: '', loginError: '', loginShake: false,
+    loginMode: 'employee', loginUser: '', loginSecret: '', loginError: '', loginShake: false, showSecret: false,
     view: 'videos', activeTabId: 'all', activeGroupName: 'all', search: '', activeVideoId: null,
     adminSection: 'tabs', uploadTabId: '', pendingFile: null, importPreview: null, empSearch: '',
     toast: null,
@@ -302,7 +351,9 @@
       logout: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6A2.25 2.25 0 0 0 5.25 5.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9"/>',
       bell: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M14.86 17.08a24.3 24.3 0 0 0 5.45-1.31A8.97 8.97 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.97 8.97 0 0 1-2.31 6.02c1.73.64 3.56 1.09 5.45 1.31m5.72 0a24.25 24.25 0 0 1-5.72 0m5.72 0a3 3 0 1 1-5.72 0"/>',
       sun: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.36-6.36-1.42 1.42M7.05 16.95l-1.41 1.41m12.72 0-1.42-1.41M7.05 7.05 5.64 5.64M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/>',
-      moon: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>'
+      moon: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
+      eye: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Zm9.5 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/>',
+      eyeOff: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M3 3l18 18M10.58 10.58a2 2 0 1 0 2.84 2.84M9.88 5.09A9.77 9.77 0 0 1 12 4.88c6 0 9.5 6.5 9.5 6.5a15.3 15.3 0 0 1-3.17 3.92M6.22 6.22A15.4 15.4 0 0 0 2.5 11.38s3.5 6.5 9.5 6.5a9.6 9.6 0 0 0 4.3-1"/>'
     };
     return `<svg class="${cls}" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">${p[n] || ''}</svg>`;
   }
@@ -435,7 +486,7 @@
 
   function renderLogin() {
     const isEmp = ui.loginMode === 'employee';
-    const superAdm = !CLOUD ? db.admins.find((a) => a.isSuper) : null;
+    const secretType = ui.showSecret ? 'text' : 'password';
     return `
       <div class="login-page">
         <div class="login-theme-btn row-wrap">${themeBtn()}</div>
@@ -446,22 +497,26 @@
               <button type="button" data-action="login-mode" data-mode="employee" class="${isEmp ? 'active' : ''}">دخول موظف</button>
               <button type="button" data-action="login-mode" data-mode="admin" class="${!isEmp ? 'active' : ''}">دخول مسؤول</button>
             </div>
-            <form id="login-form" class="stack-sm">
+            <form id="login-form" class="stack-sm" autocomplete="off">
               <div class="field">
                 <label>${isEmp ? 'Perm (الـ Perm الخاص بك)' : 'اسم مستخدم المسؤول'}</label>
-                <input id="login-user" class="input" dir="ltr" style="text-align:right" required value="${esc(ui.loginUser)}" placeholder="${isEmp ? 'مثال: ahmed.ali' : 'admin'}" />
+                <input id="login-user" class="input" dir="ltr" style="text-align:right" required autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(ui.loginUser)}" placeholder="${isEmp ? 'أدخل الـ Perm' : 'أدخل اسم المستخدم'}" />
               </div>
               <div class="field">
                 <label>${isEmp ? 'ID (الرقم التعريفي)' : 'كلمة المرور'}</label>
-                <input id="login-secret" class="input" type="${isEmp ? 'text' : 'password'}" dir="ltr" style="text-align:right" required value="${esc(ui.loginSecret)}" placeholder="${isEmp ? 'مثال: 10452' : '••••••'}" />
+                <div class="secret-wrap">
+                  <input id="login-secret" class="input" type="${secretType}" dir="ltr" style="text-align:right" required autocomplete="new-password" value="${esc(ui.loginSecret)}" placeholder="••••••" />
+                  <button type="button" class="secret-toggle" data-action="toggle-secret" title="${ui.showSecret ? 'إخفاء' : 'إظهار'}" aria-label="${ui.showSecret ? 'إخفاء' : 'إظهار'}">
+                    ${icon(ui.showSecret ? 'eyeOff' : 'eye', 'icon-sm')}
+                  </button>
+                </div>
               </div>
               ${ui.loginError ? `<div class="error-box" role="alert">${esc(ui.loginError)}</div>` : ''}
               <button type="submit" class="btn btn-grad btn-full" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'جاري التحقق...' : 'دخول إلى المنصة'}</button>
             </form>
-            ${!CLOUD ? `
-              <div class="small muted" style="border-top:1px solid var(--border);padding-top:10px;">
-                ${isEmp ? 'تجربة موظف (Perm / ID): <button type="button" class="mono" style="color:var(--primary);font-weight:700;" dir="ltr" data-action="fill-demo" data-mode="employee">ahmed.ali / 10452</button>' : (superAdm && !superAdm.passwordChanged ? 'المسؤول الرئيسي: <button type="button" class="mono" style="color:var(--primary);font-weight:700;" dir="ltr" data-action="fill-demo" data-mode="super">admin / 123</button>' : 'أدخل كلمة المرور الجديدة')}
-              </div>` : `<div class="small muted" style="border-top:1px solid var(--border);padding-top:10px;">تسجيل دخول مؤمّن بالـ Perm والـ ID.</div>`}
+            <div class="small muted" style="border-top:1px solid var(--border);padding-top:10px;text-align:center;">
+              ${isEmp ? 'أدخل بياناتك المسجّلة لدى المسؤول للدخول إلى المنصة.' : 'الدخول مخصص للمسؤولين المصرّح لهم فقط.'}
+            </div>
           </div>
           ${deferredInstallPrompt ? `<button type="button" class="btn btn-soft btn-full" data-action="install-pwa">تثبيت التطبيق على الموبايل</button>` : ''}
           <div class="login-credit"><strong>تصميم احمد محي</strong></div>
@@ -551,6 +606,13 @@
           <div class="stat-card"><div class="stat-icon" style="background:var(--surface-alt);">${icon('shield')}</div><div><div class="stat-label">المسؤولين</div><div class="stat-value">${db.admins.length}</div></div></div>
         </div>
 
+        ${!CLOUD ? `
+          <div class="sync-warning-banner" role="status">
+            <strong>تنبيه مهم قبل التشغيل مع الموظفين:</strong>
+            الموقع يعمل حالياً في <strong>الوضع المحلي</strong> (كل موبايل بيحفظ بياناته لوحده فقط) — عشان كده لما ترفع ملف موظفين أو فيديو من موبايلك مش هيظهر على موبايلات الموظفين التانيين وهتلاقي عندهم الـ 3 موظفين الافتراضيين بس.
+            لتوحيد البيانات على <strong>كل الموبايلات فوراً</strong>: اربط مشروعك المجاني على <strong>Supabase</strong> داخل ملف <code>config.js</code> (الخطوات في <code>README.md</code>).
+          </div>` : ''}
+
         <div class="admin-subnav">
           ${secs.map((s) => `<button type="button" data-action="admin-sec" data-sec="${s.id}" class="${ui.adminSection === s.id ? 'active' : ''}">${icon(s.icon, 'icon-sm')}<span>${s.label}</span></button>`).join('')}
         </div>
@@ -628,7 +690,13 @@
           <div class="card stack">
             <div class="row-between">
               <div><strong>رفع ملف Excel للموظفين (3 أعمدة: ID · Perm · اسم الموظف)</strong><div class="small muted">الموظف بيدخل بالـ Perm والـ ID ويظهر اسمه جوه بالترحيب.</div></div>
-              <button type="button" class="btn btn-teal-soft" data-action="download-tpl">${icon('download', 'icon-sm')}<span>تحميل نموذج (ID, Perm, الاسم)</span></button>
+              <div class="row-wrap">
+                <button type="button" class="btn btn-teal-soft" data-action="download-tpl">${icon('download', 'icon-sm')}<span>تحميل نموذج (ID, Perm, الاسم)</span></button>
+                ${!CLOUD ? `
+                  <button type="button" class="btn btn-soft" data-action="export-backup">${icon('download', 'icon-sm')}<span>حفظ نسخة احتياطية</span></button>
+                  <div class="btn btn-soft" style="position:relative;overflow:hidden;">${icon('upload', 'icon-sm')}<span>استعادة نسخة</span><input id="backup-in" type="file" accept=".json,application/json" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;" /></div>
+                ` : ''}
+              </div>
             </div>
             <div class="dropzone" style="position:relative;border-color:var(--teal);">${icon('excel')}<strong>اضغط هنا لاختيار ملف الإكسيل (.xlsx أو .csv)</strong><span class="btn btn-teal-soft" style="padding:7px 14px;font-size:12px;">اختيار ملف Excel</span><input id="excel-in" type="file" accept=".xlsx,.csv,.tsv,.txt" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:10;" /></div>
             <div class="field"><label>أو انسخ الصفوف من Excel والصقها هنا (ID · Perm · اسم الموظف)</label><textarea id="excel-paste" class="textarea mono" rows="3" placeholder="10452	ahmed.ali	أحمد علي حسن"></textarea><button type="button" class="btn btn-blue-soft" style="margin-top:8px;" data-action="parse-pasted">قراءة ومعاينة البيانات الملصقة</button></div>
@@ -767,8 +835,14 @@
         }
       } catch (_) {}
       window.location.reload();
-    } else if (act === 'login-mode') { ui.loginMode = b.dataset.mode; ui.loginError = ''; ui.loginUser = ''; ui.loginSecret = ''; render(); }
-    else if (act === 'fill-demo') { if (b.dataset.mode === 'employee') { ui.loginMode = 'employee'; ui.loginUser = 'ahmed.ali'; ui.loginSecret = '10452'; } else { ui.loginMode = 'admin'; ui.loginUser = 'admin'; ui.loginSecret = '123'; } ui.loginError = ''; render(); }
+    } else if (act === 'login-mode') { ui.loginMode = b.dataset.mode; ui.loginError = ''; ui.loginUser = ''; ui.loginSecret = ''; ui.showSecret = false; render(); }
+    else if (act === 'toggle-secret') {
+      ui.showSecret = !ui.showSecret;
+      const uEl = document.getElementById('login-user'), sEl = document.getElementById('login-secret');
+      if (uEl) ui.loginUser = uEl.value;
+      if (sEl) ui.loginSecret = sEl.value;
+      render();
+    }
     else if (act === 'view') { stopPlayer(); ui.activeVideoId = null; ui.view = b.dataset.view; ui.showNotifs = false; render(); window.scrollTo(0, 0); }
     else if (act === 'go-upload') { ui.view = 'admin'; ui.adminSection = 'upload'; render(); }
     else if (act === 'tab') { ui.activeTabId = b.dataset.tab; ui.activeGroupName = 'all'; render(); }
@@ -811,8 +885,15 @@
       else { const v = db.videos.find((x) => x.id === b.dataset.id); if (v) { v.published = v.published === false; saveLocal(); render(); } }
     } else if (act === 'del-vid') {
       if (CLOUD) await runCloud(() => window.CloudAPI.deleteVideo(cloudToken, b.dataset.id), 'تم حذف الفيديو');
-      else { db.videos = db.videos.filter((x) => x.id !== b.dataset.id); saveLocal(); render(); }
+      else { db.videos = db.videos.filter((x) => x.id !== b.dataset.id); delete sessionBlobUrls[b.dataset.id]; idbDeleteVideo(b.dataset.id); saveLocal(); render(); }
     } else if (act === 'download-tpl') downloadTemplate();
+    else if (act === 'export-backup') {
+      const payload = { version: APP_VERSION, exportedAt: new Date().toISOString(), tabs: db.tabs, employees: db.employees, admins: db.admins, videos: db.videos, notifications: db.notifications };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'xceed_de_backup.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('تم تنزيل نسخة احتياطية كاملة');
+    }
     else if (act === 'parse-pasted') {
       const txt = (document.getElementById('excel-paste') || {}).value || '';
       if (!txt.trim()) return toast('الصق صفوف الموظفين أولاً', 'error');
@@ -828,7 +909,14 @@
         else rows.forEach((r, i) => { const ex = db.employees.find((x) => x.username.toLowerCase() === r.username.toLowerCase()); if (ex) Object.assign(ex, r); else db.employees.push({ id: 'e_' + Date.now() + '_' + i, ...r, active: true }); });
         saveLocal(); ui.importPreview = null; toast('تم استيراد الموظفين'); render();
       }
-    } else if (act === 'open-video') { const v = db.videos.find((x) => x.id === b.dataset.id); if (!v) return; stopPlayer(); ui.activeVideoId = v.id; player.duration = v.durationSec || 180; player.currentTime = 0; render(); }
+    } else if (act === 'open-video') {
+      const v = db.videos.find((x) => x.id === b.dataset.id); if (!v) return;
+      stopPlayer(); ui.activeVideoId = v.id; player.duration = v.durationSec || 180; player.currentTime = 0; render();
+      if (!CLOUD && v.hasLocalBlob && !sessionBlobUrls[v.id]) {
+        const savedBlob = await idbGetVideo(v.id);
+        if (savedBlob && ui.activeVideoId === v.id) { sessionBlobUrls[v.id] = URL.createObjectURL(savedBlob); render(); }
+      }
+    }
     else if (act === 'close-video') { stopPlayer(); ui.activeVideoId = null; render(); }
     else if (act === 'mark-done') {
       const actor = getActor(), v = db.videos.find((x) => x.id === b.dataset.id);
@@ -839,7 +927,9 @@
     else if (act === 'logout') {
       stopPlayer();
       if (CLOUD && cloudToken) { try { await window.CloudAPI.logout(cloudToken); } catch (_) {} cloudToken = ''; try { localStorage.removeItem(TOKEN_KEY); } catch (_) {} db.cloudUser = null; }
-      db.session = null; ui.activeVideoId = null; ui.view = 'videos'; ui.showNotifs = false; saveLocal(); render();
+      db.session = null; ui.activeVideoId = null; ui.view = 'videos'; ui.showNotifs = false;
+      ui.loginUser = ''; ui.loginSecret = ''; ui.showSecret = false; ui.loginError = '';
+      saveLocal(); render();
     } else if (act === 'install-pwa' && deferredInstallPrompt) { deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice; deferredInstallPrompt = null; render(); }
   });
 
@@ -850,6 +940,18 @@
       try { const rows = /\.xlsx$/i.test(f.name) ? await parseXlsx(await f.arrayBuffer()) : parseCsv(await f.text()); const { parsed } = mapEmployees(rows); if (!parsed.length) return toast('تأكد من وجود أعمدة ID وPerm واسم الموظف', 'error'); ui.importPreview = { filename: f.name, rows: parsed }; render(); }
       catch (err) { toast(err.message || 'خطأ في الملف', 'error'); }
     } else if (e.target.id === 'vid-file' && e.target.files && e.target.files[0]) { ui.pendingFile = e.target.files[0]; render(); }
+    else if (e.target.id === 'backup-in' && e.target.files && e.target.files[0]) {
+      try {
+        const parsed = JSON.parse(await e.target.files[0].text());
+        if (!Array.isArray(parsed.employees) || !Array.isArray(parsed.tabs)) throw new Error('ملف النسخة الاحتياطية غير صالح');
+        db.tabs = parsed.tabs; db.employees = parsed.employees;
+        if (Array.isArray(parsed.admins) && parsed.admins.length) db.admins = parsed.admins;
+        if (Array.isArray(parsed.videos)) db.videos = parsed.videos;
+        if (Array.isArray(parsed.notifications)) db.notifications = parsed.notifications;
+        saveLocal(); toast('تمت استعادة النسخة الاحتياطية بنجاح'); render();
+      } catch (err) { toast(err.message || 'تعذر قراءة ملف النسخة', 'error'); }
+      e.target.value = '';
+    }
   });
 
   document.addEventListener('input', (e) => {
@@ -951,11 +1053,18 @@
         await runCloud(() => window.CloudAPI.saveVideo(cloudToken, payload), 'تم نشر الفيديو لكل الموظفين');
       } else {
         const actor = getActor(); ensureGroupLocal(payload.tabId, payload.groupName);
-        const id = 'v_' + Date.now(); if (ui.pendingFile) sessionBlobUrls[id] = URL.createObjectURL(ui.pendingFile);
-        db.videos.unshift({ id, ...payload, description: payload.description || 'فيديو تدريبي جديد', durationSec: 180, uploader: actor ? actor.data.name : 'المسؤول', createdAt: getEgyptDateShort() });
+        const id = 'v_' + Date.now();
+        let hasLocalBlob = false;
+        if (ui.pendingFile) {
+          sessionBlobUrls[id] = URL.createObjectURL(ui.pendingFile);
+          hasLocalBlob = await idbPutVideo(id, ui.pendingFile);
+        }
+        db.videos.unshift({ id, ...payload, hasLocalBlob, description: payload.description || 'فيديو تدريبي جديد', durationSec: 180, uploader: actor ? actor.data.name : 'المسؤول', createdAt: getEgyptDateShort() });
         pushNotification('n_vid_' + id, 'فيديو تدريبي جديد', `${payload.title} (${getTab(payload.tabId).title})`);
         notifyBrowser('فيديو جديد على المنصة', payload.title);
-        ui.pendingFile = null; ui.adminSection = 'videos'; saveLocal(); toast('تم نشر الفيديو وإرسال إشعار'); render();
+        ui.pendingFile = null; ui.adminSection = 'videos'; saveLocal();
+        toast(hasLocalBlob ? 'تم حفظ الفيديو على هذا الجهاز (للظهور لكل الموظفين اربط Supabase أو أضف رابط فيديو)' : 'تم نشر الفيديو');
+        render();
       }
     }
   });

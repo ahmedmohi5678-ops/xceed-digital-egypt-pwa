@@ -397,3 +397,42 @@ tr:last-child td { border-bottom: none; }
   color: var(--primary);
   font-weight: 800;
 }
+
+/* Password / ID masked field with toggle */
+.secret-wrap {
+  position: relative;
+}
+.secret-wrap .input {
+  padding-left: 42px;
+}
+.secret-toggle {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+.secret-toggle:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+/* Important Local Mode Notice Banner */
+.sync-warning-banner {
+  background: var(--gold-soft);
+  border: 1.5px solid color-mix(in srgb, var(--gold) 55%, transparent);
+  color: var(--text);
+  border-radius: 16px;
+  padding: 13px 15px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.sync-warning-banner strong {
+  color: var(--gold);
+}
