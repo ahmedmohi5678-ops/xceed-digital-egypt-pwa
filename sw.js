@@ -1,4 +1,4 @@
-const CACHE_NAME = 'xceed-de-pwa-v8';
+const CACHE_NAME = 'xceed-de-pwa-v9';
 const APP_SHELL = [
   './',
   './index.html',

@@ -1,10 +1,9 @@
 // ============================================================================
 // إعدادات الربط بـ Supabase (Xceed × مصر الرقمية)
-// الصق Project URL و anon public key من لوحة Supabase:
-// Settings → API → Project URL & anon public key
-// لو سبتهم فاضيين، التطبيق هيشتغل في وضع المعاينة المحلية للتجربة فقط.
+// مربوط بقاعدة بيانات سحابية حية للمزامنة الفورية بين جميع الموبايلات والأجهزة.
+// المفتاح المستخدم هنا هو Publishable Key العام فقط (آمن تماماً للمتصفح).
 // ============================================================================
 window.APP_CONFIG = {
-  SUPABASE_URL: '',
-  SUPABASE_ANON_KEY: ''
+  SUPABASE_URL: 'https://buvnzoizprjwbzqwydoz.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_iFc_bkW50JukBAOUr4X6VQ_DuMtuziO'
 };

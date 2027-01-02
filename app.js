@@ -57,7 +57,7 @@
       { id: 'v5', tabId: 'tab_traffic', groupName: 'تجديد رخصة مركبة', title: 'تجديد رخصة مركبة إلكترونياً', description: 'شروط التجديد ودفع المخالفات والتوصيل بالبريد.', durationSec: 205, uploader: 'المسؤول الرئيسي', createdAt: '2026-12-18', required: false, published: true, externalUrl: '' }
     ],
     notifications: [
-      { id: 'n_ver_' + APP_VERSION, title: 'تحديث جديد على المنصة', body: 'تم تفعيل الدخول بـ Perm وID، الترحيب بالاسم الكامل، التوقيت واليوم التلقائي، وإشعارات التحديثات.', date: '2026-12-29' }
+      { id: 'n_ver_' + APP_VERSION, title: 'تم تفعيل المزامنة السحابية المباشرة', body: 'التطبيق مربوط الآن بقاعدة بيانات موحّدة: أي ملف إكسل أو فيديو أو وزارة تُرفع من موبايل تظهر فوراً عند كل الموظفين والأجهزة.', date: '2027-01-02' }
     ],
     progress: { e1: { v1: { percent: 100, completed: true, lastPos: 215 } } },
     session: null
