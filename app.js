@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2027.01.01.1';
+  const APP_VERSION = '2027.01.02.2';
   const STORAGE_KEY = 'xceed_de_pwa_v4';
   const TOKEN_KEY = 'xceed_de_cloud_token';
   const THEME_KEY = 'xceed_de_theme_pref';
@@ -335,6 +335,8 @@
       users: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M16 11a3 3 0 1 0-6 0 3 3 0 0 0 6 0ZM5 20a5 5 0 0 1 10 0m2-4a4 4 0 0 1 4 4m-3-11a2.5 2.5 0 1 1-5 0"/>',
       play: '<path fill="currentColor" d="M8 5.5v13l10-6.5-10-6.5Z"/>',
       pause: '<path fill="currentColor" d="M7 5h4v14H7V5Zm6 0h4v14h-4V5Z"/>',
+      maximize: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+      minimize: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>',
       back: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>',
       upload: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M12 16V4m0 0-4 4m4-4 4 4M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>',
       download: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M12 3v12m0 0-4-4m4 4 4-4M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>',
@@ -476,11 +478,14 @@
   function parseExtUrl(url) {
     const u = String(url || '').trim(); if (!u) return null;
     const yt = u.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
-    if (yt) return { kind: 'iframe', src: `https://www.youtube.com/embed/${yt[1]}` };
-    const gd = u.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/);
-    if (gd) return { kind: 'iframe', src: `https://drive.google.com/file/d/${gd[1]}/preview` };
-    if (/^https?:\/\/.+\.(mp4|webm|mov|m3u8)(\?.*)?$/i.test(u)) return { kind: 'video', src: u };
-    if (/^https?:\/\//i.test(u)) return { kind: 'link', src: u };
+    if (yt) return { kind: 'iframe', provider: 'youtube', src: `https://www.youtube.com/embed/${yt[1]}?rel=0&modestbranding=1&playsinline=1` };
+    if (/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//i.test(u)) return { kind: 'gdrive-folder', provider: 'gdrive', src: u };
+    const gd = u.match(/(?:drive|docs)\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/i)
+      || u.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:[^#]*&)?id=([A-Za-z0-9_-]+)/i)
+      || u.match(/drive\.usercontent\.google\.com\/download\?(?:[^#]*&)?id=([A-Za-z0-9_-]+)/i);
+    if (gd) return { kind: 'iframe', provider: 'gdrive', driveId: gd[1], src: `https://drive.google.com/file/d/${gd[1]}/preview` };
+    if (/^https?:\/\/.+\.(mp4|webm|mov|m3u8)(\?.*)?$/i.test(u)) return { kind: 'video', provider: 'mp4', src: u };
+    if (/^https?:\/\//i.test(u)) return { kind: 'link', provider: 'link', src: u };
     return null;
   }
 
@@ -672,7 +677,7 @@
         ` : ui.adminSection === 'upload' ? `
           <form id="upload-form" class="card stack">
             ${!CLOUD ? `<div class="dropzone" style="position:relative;border-color:var(--primary);">${icon('upload')}<strong>${ui.pendingFile ? esc(ui.pendingFile.name) : 'اضغط لاختيار ملف فيديو (MP4 / WebM / MOV)'}</strong><span class="btn btn-blue" style="padding:7px 14px;font-size:12px;">اختيار ملف فيديو</span><input id="vid-file" type="file" accept="video/*,.mp4,.mov,.webm" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:10;" /></div>` : ''}
-            <div class="field"><label>أو الصق رابط فيديو (YouTube Unlisted / Google Drive / MP4) ${CLOUD ? '*' : ''}</label><input id="vid-url" class="input" type="url" ${CLOUD ? 'required' : ''} dir="ltr" style="text-align:right" placeholder="https://youtu.be/... أو https://drive.google.com/file/d/..." /></div>
+            <div class="field"><label>${CLOUD ? 'الصق رابط فيديو (Google Drive / YouTube / MP4) *' : 'أو الصق رابط فيديو (Google Drive / YouTube / MP4)'}</label><input id="vid-url" class="input" type="url" ${CLOUD ? 'required' : ''} dir="ltr" style="text-align:right" placeholder="https://drive.google.com/file/d/... أو https://youtu.be/..." /><span class="small muted">لـ Google Drive: اضبط مشاركة الفيديو على «أي شخص لديه الرابط» (عارض/Viewer) ليشتغل داخل التطبيق مباشرة بدون طلب تسجيل دخول.</span></div>
             <div class="field"><label>عنوان الفيديو *</label><input id="vid-title" class="input" required placeholder="مثال: خطوات بدل فاقد بطاقة تموين" /></div>
             <div class="grid-2">
               <div class="field"><label>الوزارة / القسم الرئيسي</label><select id="vid-tab" class="select">${tabs.map((t) => `<option value="${esc(t.id)}" ${t.id === ui.uploadTabId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select></div>
@@ -755,17 +760,41 @@
     const col = colorOf(getTab(v.tabId).color), blob = sessionBlobUrls[v.id];
     const ext = !blob ? parseExtUrl(v.externalUrl) : null;
     const isEmp = actor.type === 'employee';
+    const isAdmin = actor.type === 'admin';
     const prog = isEmp ? getProg(actor.data.id, v.id) : { completed: false };
-    const media = blob ? `<video class="native-video" src="${blob}" controls playsinline></video>`
-      : ext && ext.kind === 'video' ? `<video class="native-video" src="${esc(ext.src)}" controls playsinline></video>`
-      : ext && ext.kind === 'iframe' ? `<div class="native-video" style="overflow:hidden;"><iframe src="${esc(ext.src)}" style="width:100%;height:100%;border:0;" allow="accelerometer;autoplay;encrypted-media;picture-in-picture;fullscreen" allowfullscreen></iframe></div>`
+    const isNativeVideo = Boolean(blob || (ext && ext.kind === 'video'));
+    const isDrive = Boolean(ext && ext.provider === 'gdrive' && ext.kind === 'iframe');
+    const isExpanded = Boolean(ui.playerExpanded);
+    const mediaInner = blob ? `<video id="active-video-el" class="native-video" src="${blob}" controls controlsList="nodownload" playsinline></video>`
+      : ext && ext.kind === 'video' ? `<video id="active-video-el" class="native-video" src="${esc(ext.src)}" controls controlsList="nodownload" playsinline></video>`
+      : ext && ext.kind === 'iframe' ? `<div class="embed-frame"><iframe src="${esc(ext.src)}" title="${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen webkitallowfullscreen mozallowfullscreen></iframe>${isDrive ? '<div class="drive-popout-shield" aria-hidden="true" title="المشاهدة داخل التطبيق"></div>' : ''}</div>`
+      : ext && ext.kind === 'gdrive-folder' ? `<div class="sim-player" style="background:linear-gradient(135deg,#9a3412,#1e293b);"><div style="text-align:center;margin:auto;padding:12px;"><h2 style="margin:0 0 8px;">رابط مجلد وليس فيديو</h2><p style="margin:0;opacity:0.92;font-size:13px;">يرجى وضع رابط ملف الفيديو نفسه من Google Drive وليس رابط المجلد.</p></div></div>`
       : `<div class="sim-player" style="background:linear-gradient(135deg,${col.c1},#0f1d2e);"><div class="small">${esc(getTab(v.tabId).title)} ${v.groupName ? `← ${esc(v.groupName)}` : ''}</div><div style="text-align:center;margin:auto;"><h2 style="margin:0 0 6px;">${esc(v.title)}</h2><p style="margin:0;opacity:0.9;">${esc(v.description || '')}</p>${ext && ext.kind === 'link' ? `<a href="${esc(ext.src)}" target="_blank" rel="noopener noreferrer" class="btn" style="background:#fff;color:#10253f;margin-top:12px;">فتح رابط الفيديو</a>` : ''}</div><div class="sim-controls"><button type="button" style="color:#fff;" data-action="play-toggle">${icon(player.playing ? 'pause' : 'play')}</button><input id="seek" type="range" min="0" max="${player.duration}" value="${Math.round(player.currentTime)}" /><span id="tm" class="small mono" dir="ltr">${fmt(player.currentTime)} / ${fmt(player.duration)}</span></div></div>`;
+    const showToolbar = Boolean(isNativeVideo || (ext && ext.kind === 'iframe'));
     return `
       <div class="app-shell">
         <header class="topbar"><div class="topbar-inner"><button type="button" class="btn" data-action="close-video">${icon('back')}<span>رجوع</span></button>${isEmp ? `<button type="button" class="btn ${prog.completed ? 'btn-teal-soft' : 'btn-blue'}" style="padding:7px 12px;font-size:12px;" data-action="mark-done" data-id="${esc(v.id)}">${prog.completed ? 'تمت المشاهدة' : 'تحديد كمُشاهد'}</button>` : themeBtn()}</div></header>
         <div id="update-banner-slot"></div>
         <div id="inline-toast-slot"></div>
-        <main class="main-container"><div class="stack">${media}${ext ? `<a href="${esc(v.externalUrl)}" target="_blank" rel="noopener noreferrer" class="small" style="color:var(--primary);font-weight:700;">فتح رابط الفيديو في نافذة جديدة ↗</a>` : ''}<div class="card"><strong>${esc(v.title)}</strong><p class="small muted">${esc(v.description || '')}</p></div></div></main>
+        <main class="main-container">
+          <div class="stack">
+            <div id="player-stage" class="player-stage ${isExpanded ? 'is-expanded' : ''}">
+              ${isExpanded ? `<button type="button" class="stage-exit-btn" data-action="toggle-fullscreen">${icon('minimize', 'icon-sm')}<span>إنهاء التكبير</span></button>` : ''}
+              ${mediaInner}
+            </div>
+            ${showToolbar ? `
+              <div class="player-toolbar">
+                ${isNativeVideo ? `<button type="button" class="btn btn-teal-soft" data-action="native-play-toggle" id="native-play-btn">${icon('play', 'icon-sm')}<span>تشغيل / إيقاف</span></button>` : `<span class="small muted">${isDrive ? 'اضغط ▶ داخل الفيديو للتشغيل أو الإيقاف' : 'تحكم بالتشغيل والإيقاف من داخل المشغّل'}</span>`}
+                <button type="button" class="btn btn-blue" data-action="toggle-fullscreen" id="fs-toggle-btn">${icon(isExpanded ? 'minimize' : 'maximize', 'icon-sm')}<span>${isExpanded ? 'إنهاء التكبير' : 'تكبير الشاشة'}</span></button>
+              </div>
+            ` : ''}
+            <div class="card stack-sm">
+              <strong>${esc(v.title)}</strong>
+              ${v.description ? `<p class="small muted">${esc(v.description)}</p>` : ''}
+              ${isDrive ? `<p class="small muted" style="font-size:11px;">${isAdmin ? 'تنبيه للمسؤول: لو ظهر طلب إذن، تأكد أن مشاركة الفيديو في Google Drive هي «أي شخص لديه الرابط» (عارض/Viewer).' : 'يتم تشغيل الفيديو مباشرة داخل التطبيق — للتقديم أو الإيقاف استخدم أزرار المشغّل، وللملء استخدم زر «تكبير الشاشة».'}</p>` : ''}
+            </div>
+          </div>
+        </main>
         ${renderCreditFooter()}
       </div>`;
   }
@@ -911,13 +940,56 @@
       }
     } else if (act === 'open-video') {
       const v = db.videos.find((x) => x.id === b.dataset.id); if (!v) return;
-      stopPlayer(); ui.activeVideoId = v.id; player.duration = v.durationSec || 180; player.currentTime = 0; render();
+      stopPlayer(); ui.activeVideoId = v.id; ui.playerExpanded = false; player.duration = v.durationSec || 180; player.currentTime = 0; render();
       if (!CLOUD && v.hasLocalBlob && !sessionBlobUrls[v.id]) {
         const savedBlob = await idbGetVideo(v.id);
         if (savedBlob && ui.activeVideoId === v.id) { sessionBlobUrls[v.id] = URL.createObjectURL(savedBlob); render(); }
       }
     }
-    else if (act === 'close-video') { stopPlayer(); ui.activeVideoId = null; render(); }
+    else if (act === 'close-video') {
+      stopPlayer();
+      ui.playerExpanded = false;
+      if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (_) {} }
+      try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
+      ui.activeVideoId = null; render();
+    }
+    else if (act === 'toggle-fullscreen') {
+      const stage = document.getElementById('player-stage');
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        try { if (document.exitFullscreen) await document.exitFullscreen(); else if (document.webkitExitFullscreen) document.webkitExitFullscreen(); } catch (_) {}
+        try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
+        ui.playerExpanded = false;
+        render();
+      } else if (ui.playerExpanded) {
+        ui.playerExpanded = false;
+        try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
+        render();
+      } else if (stage) {
+        let enteredNative = false;
+        try {
+          if (stage.requestFullscreen) { await stage.requestFullscreen(); enteredNative = true; }
+          else if (stage.webkitRequestFullscreen) { stage.webkitRequestFullscreen(); enteredNative = true; }
+        } catch (_) { enteredNative = false; }
+        if (enteredNative) {
+          try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (_) {}
+          ui.playerExpanded = true;
+          const fsBtn = document.getElementById('fs-toggle-btn');
+          if (fsBtn) fsBtn.innerHTML = `${icon('minimize', 'icon-sm')}<span>إنهاء التكبير</span>`;
+        } else {
+          ui.playerExpanded = true;
+          render();
+        }
+      }
+    }
+    else if (act === 'native-play-toggle') {
+      const vid = document.getElementById('active-video-el');
+      if (vid) {
+        if (vid.paused) { try { await vid.play(); } catch (_) {} }
+        else { vid.pause(); }
+        const btn = document.getElementById('native-play-btn');
+        if (btn) btn.innerHTML = `${icon(vid.paused ? 'play' : 'pause', 'icon-sm')}<span>${vid.paused ? 'تشغيل' : 'إيقاف'}</span>`;
+      }
+    }
     else if (act === 'mark-done') {
       const actor = getActor(), v = db.videos.find((x) => x.id === b.dataset.id);
       if (!actor || actor.type !== 'employee' || !v) return;
@@ -925,7 +997,7 @@
       else { if (!db.progress[actor.data.id]) db.progress[actor.data.id] = {}; db.progress[actor.data.id][v.id] = { percent: 100, completed: true, lastPos: v.durationSec || 180 }; saveLocal(); toast('تم تسجيل الفيديو كمُشاهد'); render(); }
     } else if (act === 'play-toggle') { if (player.playing) { stopPlayer(); render(); } else { player.playing = true; render(); player.timer = setInterval(() => { player.currentTime += 1; if (player.currentTime >= player.duration) { stopPlayer(); render(); return; } const tm = document.getElementById('tm'), sk = document.getElementById('seek'); if (tm) tm.textContent = `${fmt(player.currentTime)} / ${fmt(player.duration)}`; if (sk) sk.value = String(Math.round(player.currentTime)); }, 1000); } }
     else if (act === 'logout') {
-      stopPlayer();
+      stopPlayer(); ui.playerExpanded = false;
       if (CLOUD && cloudToken) { try { await window.CloudAPI.logout(cloudToken); } catch (_) {} cloudToken = ''; try { localStorage.removeItem(TOKEN_KEY); } catch (_) {} db.cloudUser = null; }
       db.session = null; ui.activeVideoId = null; ui.view = 'videos'; ui.showNotifs = false;
       ui.loginUser = ''; ui.loginSecret = ''; ui.showSecret = false; ui.loginError = '';
@@ -1048,6 +1120,10 @@
         required: document.getElementById('vid-req').checked,
         published: true
       };
+      const parsedUrl = parseExtUrl(payload.externalUrl);
+      if (parsedUrl && parsedUrl.kind === 'gdrive-folder') {
+        return toast('هذا رابط مجلد وليس فيديو — افتح الفيديو داخل Google Drive وانسخ رابط الملف نفسه', 'error');
+      }
       if (CLOUD) {
         ui.adminSection = 'videos';
         await runCloud(() => window.CloudAPI.saveVideo(cloudToken, payload), 'تم نشر الفيديو لكل الموظفين');
@@ -1068,6 +1144,20 @@
       }
     }
   });
+
+  const handleFsChange = () => {
+    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!isFs && ui.playerExpanded) {
+      ui.playerExpanded = false;
+      try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
+      const stage = document.getElementById('player-stage');
+      if (stage) stage.classList.remove('is-expanded');
+      const fsBtn = document.getElementById('fs-toggle-btn');
+      if (fsBtn) fsBtn.innerHTML = `${icon('maximize', 'icon-sm')}<span>تكبير الشاشة</span>`;
+    }
+  };
+  document.addEventListener('fullscreenchange', handleFsChange);
+  document.addEventListener('webkitfullscreenchange', handleFsChange);
 
   if (CLOUD && cloudToken) {
     render();
